@@ -100,6 +100,7 @@ describe("resolveTranscriptPolicy", () => {
     expect(policy.applyGoogleTurnOrdering).toBe(true);
     expect(policy.validateGeminiTurns).toBe(true);
     expect(policy.validateAnthropicTurns).toBe(true);
+    expect(policy.dropThinkingBlocks).toBe(true);
   });
 
   it("enables Anthropic-compatible policies for Bedrock provider", () => {
@@ -189,6 +190,7 @@ describe("resolveTranscriptPolicy", () => {
     expect(policy.applyGoogleTurnOrdering).toBe(false);
     expect(policy.validateGeminiTurns).toBe(false);
     expect(policy.validateAnthropicTurns).toBe(false);
+    expect(policy.dropThinkingBlocks).toBe(false);
   });
 
   it.each([

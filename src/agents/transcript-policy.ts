@@ -83,10 +83,10 @@ export function resolveTranscriptPolicy(params: {
     (!isOpenAi &&
       (params.modelApi === "openai-responses" || params.modelApi === "openai-codex-responses"));
 
-  // Anthropic Claude endpoints can reject replayed `thinking` blocks unless the
-  // original signatures are preserved byte-for-byte. Drop them at send-time to
-  // keep persisted sessions usable across follow-up turns.
-  const dropThinkingBlocks = shouldDropThinkingBlocksForModel({ provider, modelId });
+  // Some strict OpenAI-compatible endpoints reject assistant turns that carry
+  // both tool calls and thinking blocks in the same message.
+  const dropThinkingBlocks =
+    shouldDropThinkingBlocksForModel({ provider, modelId }) || isStrictOpenAiCompatible;
 
   const needsNonImageSanitize =
     isGoogle || isAnthropic || isMistral || shouldSanitizeGeminiThoughtSignaturesForProvider;
