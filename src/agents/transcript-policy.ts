@@ -96,10 +96,11 @@ export function resolveTranscriptPolicy(params: {
   const isCopilotClaude = provider === "github-copilot" && modelId.toLowerCase().includes("claude");
   const requiresOpenAiCompatibleToolIdSanitization = params.modelApi === "openai-completions";
 
-  // GitHub Copilot's Claude endpoints can reject persisted `thinking` blocks with
-  // non-binary/non-base64 signatures (e.g. thinkingSignature: "reasoning_text").
-  // Drop these blocks at send-time to keep sessions usable.
-  const dropThinkingBlocks = isCopilotClaude;
+  // Some OpenAI-compatible endpoints reject assistant turns that contain both
+  // tool calls and `thinking` blocks in the same message (for example, certain
+  // vLLM GPT-OSS chat templates). Drop thinking blocks at send-time to keep
+  // follow-up tool loops usable.
+  const dropThinkingBlocks = isCopilotClaude || isStrictOpenAiCompatible;
 
   const needsNonImageSanitize = isGoogle || isAnthropic || isMistral || isOpenRouterGemini;
 

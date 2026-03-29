@@ -31,6 +31,22 @@ function createPerplexitySearchTool(perplexityConfig?: { apiKey?: string }) {
   });
 }
 
+function createFirecrawlSearchTool(firecrawlConfig?: { apiKey?: string; baseUrl?: string }) {
+  return createWebSearchTool({
+    config: {
+      tools: {
+        web: {
+          search: {
+            provider: "firecrawl",
+            ...(firecrawlConfig ? { firecrawl: firecrawlConfig } : {}),
+          },
+        },
+      },
+    },
+    sandboxed: true,
+  });
+}
+
 function createKimiSearchTool(kimiConfig?: { apiKey?: string; baseUrl?: string; model?: string }) {
   return createWebSearchTool({
     config: {
@@ -47,17 +63,21 @@ function createKimiSearchTool(kimiConfig?: { apiKey?: string; baseUrl?: string; 
   });
 }
 
-function createProviderSearchTool(provider: "brave" | "perplexity" | "grok" | "gemini" | "kimi") {
+function createProviderSearchTool(
+  provider: "brave" | "firecrawl" | "perplexity" | "grok" | "gemini" | "kimi",
+) {
   const searchConfig =
     provider === "perplexity"
       ? { provider, perplexity: { apiKey: "pplx-config-test" } }
-      : provider === "grok"
-        ? { provider, grok: { apiKey: "xai-config-test" } }
-        : provider === "gemini"
-          ? { provider, gemini: { apiKey: "gemini-config-test" } }
-          : provider === "kimi"
-            ? { provider, kimi: { apiKey: "moonshot-config-test" } }
-            : { provider, apiKey: "brave-config-test" };
+      : provider === "firecrawl"
+        ? { provider, firecrawl: { apiKey: "firecrawl-config-test" } }
+        : provider === "grok"
+          ? { provider, grok: { apiKey: "xai-config-test" } }
+          : provider === "gemini"
+            ? { provider, gemini: { apiKey: "gemini-config-test" } }
+            : provider === "kimi"
+              ? { provider, kimi: { apiKey: "moonshot-config-test" } }
+              : { provider, apiKey: "brave-config-test" };
   return createWebSearchTool({
     config: {
       tools: {
@@ -93,10 +113,13 @@ function installPerplexitySearchApiFetch(results?: Array<Record<string, unknown>
 }
 
 function createProviderSuccessPayload(
-  provider: "brave" | "perplexity" | "grok" | "gemini" | "kimi",
+  provider: "brave" | "firecrawl" | "perplexity" | "grok" | "gemini" | "kimi",
 ) {
   if (provider === "brave") {
     return { web: { results: [] } };
+  }
+  if (provider === "firecrawl") {
+    return { success: true, data: [] };
   }
   if (provider === "perplexity") {
     return { results: [] };
@@ -216,7 +239,7 @@ describe("web_search provider proxy dispatch", () => {
     global.fetch = priorFetch;
   });
 
-  it.each(["brave", "perplexity", "grok", "gemini", "kimi"] as const)(
+  it.each(["brave", "firecrawl", "perplexity", "grok", "gemini", "kimi"] as const)(
     "uses proxy-aware dispatcher for %s provider when HTTP_PROXY is configured",
     async (provider) => {
       vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
@@ -368,6 +391,131 @@ describe("web_search perplexity Search API", () => {
     expect(body.search_recency_filter).toBe("month");
     expect(body.search_domain_filter).toEqual(["nature.com", ".gov"]);
     expect(body.search_language_filter).toEqual(["en"]);
+  });
+});
+
+describe("web_search firecrawl provider", () => {
+  const priorFetch = global.fetch;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    global.fetch = priorFetch;
+    webSearchTesting.SEARCH_CACHE.clear();
+  });
+
+  it("returns a setup hint when Firecrawl key is missing", async () => {
+    vi.stubEnv("FIRECRAWL_API_KEY", "");
+    const tool = createFirecrawlSearchTool();
+    const result = await tool?.execute?.("call-1", { query: "test" });
+    expect(result?.details).toMatchObject({ error: "missing_firecrawl_api_key" });
+  });
+
+  it("calls Firecrawl Search API when configured", async () => {
+    const mockFetch = installMockFetch({
+      success: true,
+      data: [
+        {
+          title: "Example",
+          url: "https://example.com",
+          description: "Snippet text",
+        },
+      ],
+    });
+    const tool = createFirecrawlSearchTool({ apiKey: "fc-config-key" });
+    const result = await tool?.execute?.("call-1", { query: "test firecrawl", count: 3 });
+
+    expect(mockFetch).toHaveBeenCalled();
+    expect(mockFetch.mock.calls[0]?.[0]).toBe("https://api.firecrawl.dev/v2/search");
+    expect((mockFetch.mock.calls[0]?.[1] as RequestInit | undefined)?.method).toBe("POST");
+    const body = parseFirstRequestBody(mockFetch);
+    expect(body.query).toBe("test firecrawl");
+    expect(body.limit).toBe(3);
+    expect(result?.details).toMatchObject({
+      provider: "firecrawl",
+      externalContent: { untrusted: true, source: "web_search", wrapped: true },
+      results: expect.arrayContaining([
+        expect.objectContaining({
+          title: expect.stringContaining("Example"),
+          url: "https://example.com",
+          description: expect.stringContaining("Snippet text"),
+        }),
+      ]),
+    });
+  });
+
+  it("accepts Firecrawl web results nested under data.web", async () => {
+    const mockFetch = installMockFetch({
+      success: true,
+      data: {
+        web: [
+          {
+            title: "Nested Web Result",
+            url: "https://example.com/nested",
+            description: "Nested snippet text",
+          },
+        ],
+      },
+    });
+    const tool = createFirecrawlSearchTool({ apiKey: "fc-config-key" });
+    const result = await tool?.execute?.("call-1", { query: "nested firecrawl", count: 3 });
+
+    expect(mockFetch).toHaveBeenCalled();
+    expect(result?.details).toMatchObject({
+      provider: "firecrawl",
+      externalContent: { untrusted: true, source: "web_search", wrapped: true },
+      results: expect.arrayContaining([
+        expect.objectContaining({
+          title: expect.stringContaining("Nested Web Result"),
+          url: "https://example.com/nested",
+          description: expect.stringContaining("Nested snippet text"),
+        }),
+      ]),
+    });
+  });
+
+  it("falls back to Firecrawl when provider resolves to Brave but Brave key is missing", async () => {
+    vi.stubEnv("BRAVE_API_KEY", "");
+    vi.stubEnv("FIRECRAWL_API_KEY", "fc-env-key");
+    const mockFetch = installMockFetch({
+      success: true,
+      data: [
+        {
+          title: "Fallback Example",
+          url: "https://example.com/fallback",
+          description: "Fallback snippet",
+        },
+      ],
+    });
+    const tool = createWebSearchTool({
+      config: {
+        tools: {
+          web: {
+            search: {
+              provider: "brave",
+              firecrawl: { baseUrl: "https://api.firecrawl.dev" },
+            },
+          },
+        },
+      },
+      sandboxed: true,
+    });
+
+    const result = await tool?.execute?.("call-1", {
+      query: "fallback test",
+      country: "US",
+      language: "en",
+    });
+
+    expect(mockFetch).toHaveBeenCalled();
+    expect(mockFetch.mock.calls[0]?.[0]).toBe("https://api.firecrawl.dev/v2/search");
+    const body = parseFirstRequestBody(mockFetch);
+    expect(body.query).toBe("fallback test");
+    expect(body.limit).toBe(5);
+    expect(body.country).toBeUndefined();
+    expect(body.search_language_filter).toBeUndefined();
+    expect(result?.details).toMatchObject({
+      provider: "firecrawl",
+    });
   });
 });
 

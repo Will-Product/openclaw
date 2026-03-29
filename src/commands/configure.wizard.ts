@@ -141,14 +141,22 @@ async function promptWebToolsConfig(
   const hasPerplexityKey = Boolean(
     existingSearch?.perplexity?.apiKey || process.env.PERPLEXITY_API_KEY,
   );
+  const hasFirecrawlKey = Boolean(
+    existingSearch?.firecrawl?.apiKey || process.env.FIRECRAWL_API_KEY,
+  );
   const hasBraveKey = Boolean(existingSearch?.apiKey || process.env.BRAVE_API_KEY);
-  const hasSearchKey = existingProvider === "perplexity" ? hasPerplexityKey : hasBraveKey;
+  const hasSearchKey =
+    existingProvider === "perplexity"
+      ? hasPerplexityKey
+      : existingProvider === "firecrawl"
+        ? hasFirecrawlKey
+        : hasBraveKey;
 
   note(
     [
       "Web search lets your agent look things up online using the `web_search` tool.",
-      "Choose a provider: Perplexity Search (recommended) or Brave Search.",
-      "Both return structured results (title, URL, snippet) for fast research.",
+      "Choose a provider: Perplexity Search, Firecrawl Search, or Brave Search.",
+      "These providers return structured results (title, URL, snippet) for fast research.",
       "Docs: https://docs.openclaw.ai/tools/web",
     ].join("\n"),
     "Web search",
@@ -175,6 +183,10 @@ async function promptWebToolsConfig(
           {
             value: "perplexity",
             label: "Perplexity Search",
+          },
+          {
+            value: "firecrawl",
+            label: "Firecrawl Search",
           },
           {
             value: "brave",
@@ -211,6 +223,34 @@ async function promptWebToolsConfig(
             "No key stored yet, so web_search will stay unavailable.",
             "Store a key here or set PERPLEXITY_API_KEY in the Gateway environment.",
             "Get your API key at: https://www.perplexity.ai/settings/api",
+            "Docs: https://docs.openclaw.ai/tools/web",
+          ].join("\n"),
+          "Web search",
+        );
+      }
+    } else if (providerChoice === "firecrawl") {
+      const hasKey = Boolean(existingSearch?.firecrawl?.apiKey);
+      const keyInput = guardCancel(
+        await text({
+          message: hasKey
+            ? "Firecrawl API key (leave blank to keep current or use FIRECRAWL_API_KEY)"
+            : "Firecrawl API key (paste it here; leave blank to use FIRECRAWL_API_KEY)",
+          placeholder: hasKey ? "Leave blank to keep current" : "fc-...",
+        }),
+        runtime,
+      );
+      const key = String(keyInput ?? "").trim();
+      if (key) {
+        nextSearch = {
+          ...nextSearch,
+          firecrawl: { ...existingSearch?.firecrawl, apiKey: key },
+        };
+      } else if (!hasKey && !process.env.FIRECRAWL_API_KEY) {
+        note(
+          [
+            "No key stored yet, so web_search will stay unavailable.",
+            "Store a key here or set FIRECRAWL_API_KEY in the Gateway environment.",
+            "Get your API key at: https://www.firecrawl.dev/",
             "Docs: https://docs.openclaw.ai/tools/web",
           ].join("\n"),
           "Web search",

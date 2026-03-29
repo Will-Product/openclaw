@@ -63,6 +63,44 @@ describe("web search provider config", () => {
 
     expect(res.ok).toBe(true);
   });
+
+  it("accepts firecrawl provider and config", () => {
+    const res = validateConfigObject(
+      buildWebSearchProviderConfig({
+        provider: "firecrawl",
+        providerConfig: {
+          apiKey: "test-key",
+          baseUrl: "https://api.firecrawl.dev",
+        },
+      }),
+    );
+
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe("tools.web.fetch schema", () => {
+  it("accepts readability and firecrawl config fields", () => {
+    const res = validateConfigObject({
+      tools: {
+        web: {
+          fetch: {
+            readability: true,
+            firecrawl: {
+              enabled: true,
+              apiKey: "test-firecrawl-key",
+              baseUrl: "https://api.firecrawl.dev",
+              onlyMainContent: true,
+              maxAgeMs: 60_000,
+              timeoutSeconds: 30,
+            },
+          },
+        },
+      },
+    });
+
+    expect(res.ok).toBe(true);
+  });
 });
 
 describe("talk.voiceAliases", () => {

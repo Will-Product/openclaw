@@ -674,6 +674,17 @@ const SECRET_TARGET_REGISTRY: SecretTargetRegistryEntry[] = [
     includeInAudit: true,
   },
   {
+    id: "tools.web.search.firecrawl.apiKey",
+    targetType: "tools.web.search.firecrawl.apiKey",
+    configFile: "openclaw.json",
+    pathPattern: "tools.web.search.firecrawl.apiKey",
+    secretShape: "secret_input",
+    expectedResolvedValue: "string",
+    includeInPlan: true,
+    includeInConfigure: true,
+    includeInAudit: true,
+  },
+  {
     id: "tools.web.search.gemini.apiKey",
     targetType: "tools.web.search.gemini.apiKey",
     configFile: "openclaw.json",

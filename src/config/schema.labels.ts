@@ -210,6 +210,8 @@ export const FIELD_LABELS: Record<string, string> = {
   "tools.web.search.maxResults": "Web Search Max Results",
   "tools.web.search.timeoutSeconds": "Web Search Timeout (sec)",
   "tools.web.search.cacheTtlMinutes": "Web Search Cache TTL (min)",
+  "tools.web.search.firecrawl.apiKey": "Firecrawl Search API Key",
+  "tools.web.search.firecrawl.baseUrl": "Firecrawl Search Base URL",
   "tools.web.search.perplexity.apiKey": "Perplexity API Key",
   "tools.web.search.perplexity.baseUrl": "Perplexity Base URL",
   "tools.web.search.perplexity.model": "Perplexity Model",

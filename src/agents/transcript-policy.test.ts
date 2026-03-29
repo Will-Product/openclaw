@@ -61,6 +61,7 @@ describe("resolveTranscriptPolicy", () => {
       modelApi: "openai-completions",
     });
     expect(policy.validateAnthropicTurns).toBe(true);
+    expect(policy.dropThinkingBlocks).toBe(true);
   });
 
   it("enables Anthropic-compatible policies for Bedrock provider", () => {
@@ -83,5 +84,6 @@ describe("resolveTranscriptPolicy", () => {
       modelApi: "openai-completions",
     });
     expect(policy.validateAnthropicTurns).toBe(false);
+    expect(policy.dropThinkingBlocks).toBe(false);
   });
 });

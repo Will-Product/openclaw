@@ -275,6 +275,7 @@ function collectToolsWebSearchAssignments(params: {
     typeof search.provider === "string" ? search.provider.trim().toLowerCase() : "";
   const selectedProvider =
     rawProvider === "brave" ||
+    rawProvider === "firecrawl" ||
     rawProvider === "gemini" ||
     rawProvider === "grok" ||
     rawProvider === "kimi" ||
@@ -283,6 +284,7 @@ function collectToolsWebSearchAssignments(params: {
       : undefined;
   const paths = [
     "apiKey",
+    "firecrawl.apiKey",
     "gemini.apiKey",
     "grok.apiKey",
     "kimi.apiKey",

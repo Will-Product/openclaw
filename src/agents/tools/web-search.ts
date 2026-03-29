@@ -21,12 +21,13 @@ import {
   writeCache,
 } from "./web-shared.js";
 
-const SEARCH_PROVIDERS = ["brave", "perplexity", "grok", "gemini", "kimi"] as const;
+const SEARCH_PROVIDERS = ["brave", "firecrawl", "perplexity", "grok", "gemini", "kimi"] as const;
 const DEFAULT_SEARCH_COUNT = 5;
 const MAX_SEARCH_COUNT = 10;
 
 const BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
 const PERPLEXITY_SEARCH_ENDPOINT = "https://api.perplexity.ai/search";
+const DEFAULT_FIRECRAWL_BASE_URL = "https://api.firecrawl.dev";
 
 const XAI_API_ENDPOINT = "https://api.x.ai/v1/responses";
 const DEFAULT_GROK_MODEL = "grok-4-1-fast";
@@ -191,6 +192,11 @@ type PerplexityConfig = {
   apiKey?: string;
 };
 
+type FirecrawlConfig = {
+  apiKey?: string;
+  baseUrl?: string;
+};
+
 type PerplexityApiKeySource = "config" | "perplexity_env" | "none";
 
 type GrokConfig = {
@@ -321,6 +327,31 @@ type GeminiConfig = {
   model?: string;
 };
 
+type FirecrawlSearchResult = {
+  title?: string;
+  url?: string;
+  sourceURL?: string;
+  link?: string;
+  description?: string;
+  snippet?: string;
+  markdown?: string;
+  content?: string;
+  metadata?: {
+    title?: string;
+    description?: string;
+  };
+};
+
+type FirecrawlSearchResponse = {
+  success?: boolean;
+  warning?: string;
+  data?:
+    | FirecrawlSearchResult[]
+    | {
+        web?: FirecrawlSearchResult[];
+      };
+};
+
 type GeminiGroundingResponse = {
   candidates?: Array<{
     content?: {
@@ -382,12 +413,48 @@ function resolveSearchApiKey(search?: WebSearchConfig): string | undefined {
   return fromConfig || fromEnv || undefined;
 }
 
+function resolveFirecrawlConfig(search?: WebSearchConfig): FirecrawlConfig {
+  if (!search || typeof search !== "object") {
+    return {};
+  }
+  const firecrawl = "firecrawl" in search ? search.firecrawl : undefined;
+  if (!firecrawl || typeof firecrawl !== "object") {
+    return {};
+  }
+  return firecrawl as FirecrawlConfig;
+}
+
+function resolveFirecrawlApiKey(firecrawl?: FirecrawlConfig): string | undefined {
+  const fromConfig = normalizeApiKey(firecrawl?.apiKey);
+  if (fromConfig) {
+    return fromConfig;
+  }
+  const fromEnv = normalizeApiKey(process.env.FIRECRAWL_API_KEY);
+  return fromEnv || undefined;
+}
+
+function resolveFirecrawlBaseUrl(firecrawl?: FirecrawlConfig): string {
+  const raw =
+    firecrawl && "baseUrl" in firecrawl && typeof firecrawl.baseUrl === "string"
+      ? firecrawl.baseUrl.trim()
+      : "";
+  return raw || DEFAULT_FIRECRAWL_BASE_URL;
+}
+
 function missingSearchKeyPayload(provider: (typeof SEARCH_PROVIDERS)[number]) {
   if (provider === "perplexity") {
     return {
       error: "missing_perplexity_api_key",
       message:
         "web_search (perplexity) needs an API key. Set PERPLEXITY_API_KEY in the Gateway environment, or configure tools.web.search.perplexity.apiKey.",
+      docs: "https://docs.openclaw.ai/tools/web",
+    };
+  }
+  if (provider === "firecrawl") {
+    return {
+      error: "missing_firecrawl_api_key",
+      message:
+        "web_search (firecrawl) needs an API key. Set FIRECRAWL_API_KEY in the Gateway environment, or configure tools.web.search.firecrawl.apiKey.",
       docs: "https://docs.openclaw.ai/tools/web",
     };
   }
@@ -430,6 +497,9 @@ function resolveSearchProvider(search?: WebSearchConfig): (typeof SEARCH_PROVIDE
   if (raw === "perplexity") {
     return "perplexity";
   }
+  if (raw === "firecrawl") {
+    return "firecrawl";
+  }
   if (raw === "grok") {
     return "grok";
   }
@@ -445,14 +515,22 @@ function resolveSearchProvider(search?: WebSearchConfig): (typeof SEARCH_PROVIDE
 
   // Auto-detect provider from available API keys (priority order)
   if (raw === "") {
-    // 1. Brave
+    // 1. Firecrawl
+    const firecrawlConfig = resolveFirecrawlConfig(search);
+    if (resolveFirecrawlApiKey(firecrawlConfig)) {
+      logVerbose(
+        'web_search: no provider configured, auto-detected "firecrawl" from available API keys',
+      );
+      return "firecrawl";
+    }
+    // 2. Brave
     if (resolveSearchApiKey(search)) {
       logVerbose(
         'web_search: no provider configured, auto-detected "brave" from available API keys',
       );
       return "brave";
     }
-    // 2. Gemini
+    // 3. Gemini
     const geminiConfig = resolveGeminiConfig(search);
     if (resolveGeminiApiKey(geminiConfig)) {
       logVerbose(
@@ -460,7 +538,7 @@ function resolveSearchProvider(search?: WebSearchConfig): (typeof SEARCH_PROVIDE
       );
       return "gemini";
     }
-    // 3. Kimi
+    // 4. Kimi
     const kimiConfig = resolveKimiConfig(search);
     if (resolveKimiApiKey(kimiConfig)) {
       logVerbose(
@@ -468,7 +546,7 @@ function resolveSearchProvider(search?: WebSearchConfig): (typeof SEARCH_PROVIDE
       );
       return "kimi";
     }
-    // 4. Perplexity
+    // 5. Perplexity
     const perplexityConfig = resolvePerplexityConfig(search);
     const { apiKey: perplexityKey } = resolvePerplexityApiKey(perplexityConfig);
     if (perplexityKey) {
@@ -477,7 +555,7 @@ function resolveSearchProvider(search?: WebSearchConfig): (typeof SEARCH_PROVIDE
       );
       return "perplexity";
     }
-    // 5. Grok
+    // 6. Grok
     const grokConfig = resolveGrokConfig(search);
     if (resolveGrokApiKey(grokConfig)) {
       logVerbose(
@@ -855,6 +933,97 @@ async function throwWebSearchApiError(res: Response, providerLabel: string): Pro
   throw new Error(`${providerLabel} API error (${res.status}): ${detail || res.statusText}`);
 }
 
+function resolveFirecrawlSearchEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) {
+    return `${DEFAULT_FIRECRAWL_BASE_URL}/v2/search`;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.pathname && url.pathname !== "/") {
+      return url.toString();
+    }
+    url.pathname = "/v2/search";
+    return url.toString();
+  } catch {
+    return `${DEFAULT_FIRECRAWL_BASE_URL}/v2/search`;
+  }
+}
+
+function pickFirecrawlResultText(result: FirecrawlSearchResult): string {
+  const candidates = [
+    result.description,
+    result.snippet,
+    result.metadata?.description,
+    result.content,
+    result.markdown,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return "";
+}
+
+function resolveFirecrawlSearchResults(data: FirecrawlSearchResponse): FirecrawlSearchResult[] {
+  if (Array.isArray(data.data)) {
+    return data.data;
+  }
+  if (data.data && typeof data.data === "object" && Array.isArray(data.data.web)) {
+    return data.data.web;
+  }
+  return [];
+}
+
+async function runFirecrawlSearch(params: {
+  query: string;
+  apiKey: string;
+  baseUrl: string;
+  count: number;
+  timeoutSeconds: number;
+}): Promise<
+  Array<{ title: string; url: string; description: string; published?: string; siteName?: string }>
+> {
+  const endpoint = resolveFirecrawlSearchEndpoint(params.baseUrl);
+  return withTrustedWebSearchEndpoint(
+    {
+      url: endpoint,
+      timeoutSeconds: params.timeoutSeconds,
+      init: {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.apiKey}`,
+        },
+        body: JSON.stringify({
+          query: params.query,
+          limit: params.count,
+        }),
+      },
+    },
+    async (res) => {
+      if (!res.ok) {
+        return await throwWebSearchApiError(res, "Firecrawl Search");
+      }
+
+      const data = (await res.json()) as FirecrawlSearchResponse;
+      const results = resolveFirecrawlSearchResults(data);
+      return results.map((entry) => {
+        const url = entry.url || entry.sourceURL || entry.link || "";
+        const title = entry.title || entry.metadata?.title || "";
+        const description = pickFirecrawlResultText(entry);
+        return {
+          title: title ? wrapWebContent(title, "web_search") : "",
+          url, // Keep raw for tool chaining
+          description: description ? wrapWebContent(description, "web_search") : "",
+          siteName: resolveSiteName(url) || undefined,
+        };
+      });
+    },
+  );
+}
+
 async function runPerplexitySearchApi(params: {
   query: string;
   apiKey: string;
@@ -1171,6 +1340,7 @@ async function runWebSearch(params: {
   geminiModel?: string;
   kimiBaseUrl?: string;
   kimiModel?: string;
+  firecrawlBaseUrl?: string;
 }): Promise<Record<string, unknown>> {
   const providerSpecificKey =
     params.provider === "grok"
@@ -1179,7 +1349,9 @@ async function runWebSearch(params: {
         ? (params.geminiModel ?? DEFAULT_GEMINI_MODEL)
         : params.provider === "kimi"
           ? `${params.kimiBaseUrl ?? DEFAULT_KIMI_BASE_URL}:${params.kimiModel ?? DEFAULT_KIMI_MODEL}`
-          : "";
+          : params.provider === "firecrawl"
+            ? (params.firecrawlBaseUrl ?? DEFAULT_FIRECRAWL_BASE_URL)
+            : "";
   const cacheKey = normalizeCacheKey(
     `${params.provider}:${params.query}:${params.count}:${params.country || "default"}:${params.search_lang || params.language || "default"}:${params.ui_lang || "default"}:${params.freshness || "default"}:${params.dateAfter || "default"}:${params.dateBefore || "default"}:${params.searchDomainFilter?.join(",") || "default"}:${params.maxTokens || "default"}:${params.maxTokensPerPage || "default"}:${providerSpecificKey}`,
   );
@@ -1189,6 +1361,32 @@ async function runWebSearch(params: {
   }
 
   const start = Date.now();
+
+  if (params.provider === "firecrawl") {
+    const results = await runFirecrawlSearch({
+      query: params.query,
+      apiKey: params.apiKey,
+      baseUrl: params.firecrawlBaseUrl ?? DEFAULT_FIRECRAWL_BASE_URL,
+      count: params.count,
+      timeoutSeconds: params.timeoutSeconds,
+    });
+
+    const payload = {
+      query: params.query,
+      provider: params.provider,
+      count: results.length,
+      tookMs: Date.now() - start,
+      externalContent: {
+        untrusted: true,
+        source: "web_search",
+        provider: params.provider,
+        wrapped: true,
+      },
+      results,
+    };
+    writeCache(SEARCH_CACHE, cacheKey, payload, params.cacheTtlMs);
+    return payload;
+  }
 
   if (params.provider === "perplexity") {
     const results = await runPerplexitySearchApi({
@@ -1397,21 +1595,24 @@ export function createWebSearchTool(options?: {
   }
 
   const provider = resolveSearchProvider(search);
+  const firecrawlConfig = resolveFirecrawlConfig(search);
   const perplexityConfig = resolvePerplexityConfig(search);
   const grokConfig = resolveGrokConfig(search);
   const geminiConfig = resolveGeminiConfig(search);
   const kimiConfig = resolveKimiConfig(search);
 
   const description =
-    provider === "perplexity"
-      ? "Search the web using the Perplexity Search API. Returns structured results (title, URL, snippet) for fast research. Supports domain, region, language, and freshness filtering."
-      : provider === "grok"
-        ? "Search the web using xAI Grok. Returns AI-synthesized answers with citations from real-time web search."
-        : provider === "kimi"
-          ? "Search the web using Kimi by Moonshot. Returns AI-synthesized answers with citations from native $web_search."
-          : provider === "gemini"
-            ? "Search the web using Gemini with Google Search grounding. Returns AI-synthesized answers with citations from Google Search."
-            : "Search the web using Brave Search API. Supports region-specific and localized search via country and language parameters. Returns titles, URLs, and snippets for fast research.";
+    provider === "firecrawl"
+      ? "Search the web using Firecrawl Search API. Returns structured results (title, URL, snippet) for fast research."
+      : provider === "perplexity"
+        ? "Search the web using the Perplexity Search API. Returns structured results (title, URL, snippet) for fast research. Supports domain, region, language, and freshness filtering."
+        : provider === "grok"
+          ? "Search the web using xAI Grok. Returns AI-synthesized answers with citations from real-time web search."
+          : provider === "kimi"
+            ? "Search the web using Kimi by Moonshot. Returns AI-synthesized answers with citations from native $web_search."
+            : provider === "gemini"
+              ? "Search the web using Gemini with Google Search grounding. Returns AI-synthesized answers with citations from Google Search."
+              : "Search the web using Brave Search API. Supports region-specific and localized search via country and language parameters. Returns titles, URLs, and snippets for fast research.";
 
   return {
     label: "Web Search",
@@ -1419,43 +1620,66 @@ export function createWebSearchTool(options?: {
     description,
     parameters: createWebSearchSchema(provider),
     execute: async (_toolCallId, args) => {
+      let runtimeProvider = provider;
       const perplexityAuth =
         provider === "perplexity" ? resolvePerplexityApiKey(perplexityConfig) : undefined;
-      const apiKey =
+      let apiKey =
         provider === "perplexity"
           ? perplexityAuth?.apiKey
-          : provider === "grok"
-            ? resolveGrokApiKey(grokConfig)
-            : provider === "kimi"
-              ? resolveKimiApiKey(kimiConfig)
-              : provider === "gemini"
-                ? resolveGeminiApiKey(geminiConfig)
-                : resolveSearchApiKey(search);
+          : provider === "firecrawl"
+            ? resolveFirecrawlApiKey(firecrawlConfig)
+            : provider === "grok"
+              ? resolveGrokApiKey(grokConfig)
+              : provider === "kimi"
+                ? resolveKimiApiKey(kimiConfig)
+                : provider === "gemini"
+                  ? resolveGeminiApiKey(geminiConfig)
+                  : resolveSearchApiKey(search);
+
+      const firecrawlApiKey = resolveFirecrawlApiKey(firecrawlConfig);
+      const fallbackToFirecrawl = provider === "brave" && !apiKey && Boolean(firecrawlApiKey);
+      if (fallbackToFirecrawl) {
+        runtimeProvider = "firecrawl";
+        apiKey = firecrawlApiKey;
+        logVerbose(
+          "web_search: Brave API key missing, falling back to Firecrawl because FIRECRAWL_API_KEY/firecrawl.apiKey is available",
+        );
+      }
 
       if (!apiKey) {
-        return jsonResult(missingSearchKeyPayload(provider));
+        return jsonResult(missingSearchKeyPayload(runtimeProvider));
       }
       const params = args as Record<string, unknown>;
       const query = readStringParam(params, "query", { required: true });
       const count =
         readNumberParam(params, "count", { integer: true }) ?? search?.maxResults ?? undefined;
       const country = readStringParam(params, "country");
-      if (country && provider !== "brave" && provider !== "perplexity") {
+      if (
+        country &&
+        runtimeProvider !== "brave" &&
+        runtimeProvider !== "perplexity" &&
+        !fallbackToFirecrawl
+      ) {
         return jsonResult({
           error: "unsupported_country",
-          message: `country filtering is not supported by the ${provider} provider. Only Brave and Perplexity support country filtering.`,
+          message: `country filtering is not supported by the ${runtimeProvider} provider. Only Brave and Perplexity support country filtering.`,
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
       const language = readStringParam(params, "language");
-      if (language && provider !== "brave" && provider !== "perplexity") {
+      if (
+        language &&
+        runtimeProvider !== "brave" &&
+        runtimeProvider !== "perplexity" &&
+        !fallbackToFirecrawl
+      ) {
         return jsonResult({
           error: "unsupported_language",
-          message: `language filtering is not supported by the ${provider} provider. Only Brave and Perplexity support language filtering.`,
+          message: `language filtering is not supported by the ${runtimeProvider} provider. Only Brave and Perplexity support language filtering.`,
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
-      if (language && provider === "perplexity" && !/^[a-z]{2}$/i.test(language)) {
+      if (language && runtimeProvider === "perplexity" && !/^[a-z]{2}$/i.test(language)) {
         return jsonResult({
           error: "invalid_language",
           message: "language must be a 2-letter ISO 639-1 code like 'en', 'de', or 'fr'.",
@@ -1466,9 +1690,11 @@ export function createWebSearchTool(options?: {
       const ui_lang = readStringParam(params, "ui_lang");
       // For Brave, accept both `language` (unified) and `search_lang`
       const normalizedBraveLanguageParams =
-        provider === "brave"
+        runtimeProvider === "brave"
           ? normalizeBraveLanguageParams({ search_lang: search_lang || language, ui_lang })
-          : { search_lang: language, ui_lang };
+          : fallbackToFirecrawl
+            ? { search_lang: undefined, ui_lang: undefined }
+            : { search_lang: language, ui_lang };
       if (normalizedBraveLanguageParams.invalidField === "search_lang") {
         return jsonResult({
           error: "invalid_search_lang",
@@ -1487,14 +1713,21 @@ export function createWebSearchTool(options?: {
       const resolvedSearchLang = normalizedBraveLanguageParams.search_lang;
       const resolvedUiLang = normalizedBraveLanguageParams.ui_lang;
       const rawFreshness = readStringParam(params, "freshness");
-      if (rawFreshness && provider !== "brave" && provider !== "perplexity") {
+      if (
+        rawFreshness &&
+        runtimeProvider !== "brave" &&
+        runtimeProvider !== "perplexity" &&
+        !fallbackToFirecrawl
+      ) {
         return jsonResult({
           error: "unsupported_freshness",
-          message: `freshness filtering is not supported by the ${provider} provider. Only Brave and Perplexity support freshness.`,
+          message: `freshness filtering is not supported by the ${runtimeProvider} provider. Only Brave and Perplexity support freshness.`,
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
-      const freshness = rawFreshness ? normalizeFreshness(rawFreshness, provider) : undefined;
+      const freshness = rawFreshness
+        ? normalizeFreshness(rawFreshness, runtimeProvider)
+        : undefined;
       if (rawFreshness && !freshness) {
         return jsonResult({
           error: "invalid_freshness",
@@ -1512,10 +1745,15 @@ export function createWebSearchTool(options?: {
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
-      if ((rawDateAfter || rawDateBefore) && provider !== "brave" && provider !== "perplexity") {
+      if (
+        (rawDateAfter || rawDateBefore) &&
+        runtimeProvider !== "brave" &&
+        runtimeProvider !== "perplexity" &&
+        !fallbackToFirecrawl
+      ) {
         return jsonResult({
           error: "unsupported_date_filter",
-          message: `date_after/date_before filtering is not supported by the ${provider} provider. Only Brave and Perplexity support date filtering.`,
+          message: `date_after/date_before filtering is not supported by the ${runtimeProvider} provider. Only Brave and Perplexity support date filtering.`,
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
@@ -1543,10 +1781,15 @@ export function createWebSearchTool(options?: {
         });
       }
       const domainFilter = readStringArrayParam(params, "domain_filter");
-      if (domainFilter && domainFilter.length > 0 && provider !== "perplexity") {
+      if (
+        domainFilter &&
+        domainFilter.length > 0 &&
+        runtimeProvider !== "perplexity" &&
+        !fallbackToFirecrawl
+      ) {
         return jsonResult({
           error: "unsupported_domain_filter",
-          message: `domain_filter is not supported by the ${provider} provider. Only Perplexity supports domain filtering.`,
+          message: `domain_filter is not supported by the ${runtimeProvider} provider. Only Perplexity supports domain filtering.`,
           docs: "https://docs.openclaw.ai/tools/web",
         });
       }
@@ -1580,15 +1823,15 @@ export function createWebSearchTool(options?: {
         apiKey,
         timeoutSeconds: resolveTimeoutSeconds(search?.timeoutSeconds, DEFAULT_TIMEOUT_SECONDS),
         cacheTtlMs: resolveCacheTtlMs(search?.cacheTtlMinutes, DEFAULT_CACHE_TTL_MINUTES),
-        provider,
-        country,
-        language,
-        search_lang: resolvedSearchLang,
-        ui_lang: resolvedUiLang,
-        freshness,
-        dateAfter,
-        dateBefore,
-        searchDomainFilter: domainFilter,
+        provider: runtimeProvider,
+        country: fallbackToFirecrawl ? undefined : country,
+        language: fallbackToFirecrawl ? undefined : language,
+        search_lang: fallbackToFirecrawl ? undefined : resolvedSearchLang,
+        ui_lang: fallbackToFirecrawl ? undefined : resolvedUiLang,
+        freshness: fallbackToFirecrawl ? undefined : freshness,
+        dateAfter: fallbackToFirecrawl ? undefined : dateAfter,
+        dateBefore: fallbackToFirecrawl ? undefined : dateBefore,
+        searchDomainFilter: fallbackToFirecrawl ? undefined : domainFilter,
         maxTokens: maxTokens ?? undefined,
         maxTokensPerPage: maxTokensPerPage ?? undefined,
         grokModel: resolveGrokModel(grokConfig),
@@ -1596,6 +1839,7 @@ export function createWebSearchTool(options?: {
         geminiModel: resolveGeminiModel(geminiConfig),
         kimiBaseUrl: resolveKimiBaseUrl(kimiConfig),
         kimiModel: resolveKimiModel(kimiConfig),
+        firecrawlBaseUrl: resolveFirecrawlBaseUrl(firecrawlConfig),
       });
       return jsonResult(result);
     },
