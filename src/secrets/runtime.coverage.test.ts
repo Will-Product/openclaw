@@ -81,6 +81,9 @@ function buildConfigForOpenClawTarget(entry: SecretRegistryEntry, envId: string)
   if (entry.id === "tools.web.search.gemini.apiKey") {
     setPathCreateStrict(config, ["tools", "web", "search", "provider"], "gemini");
   }
+  if (entry.id === "tools.web.search.firecrawl.apiKey") {
+    setPathCreateStrict(config, ["tools", "web", "search", "provider"], "firecrawl");
+  }
   if (entry.id === "tools.web.search.grok.apiKey") {
     setPathCreateStrict(config, ["tools", "web", "search", "provider"], "grok");
   }
